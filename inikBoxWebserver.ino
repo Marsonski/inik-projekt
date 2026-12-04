@@ -7,16 +7,17 @@
 
   Pin         Funktion
   ----------  ------------------------------------------
+  GPIO 7      RGB-LED (WS2812B) - Warnung bei Luftfeuchte < 30% oder > 60%
   GPIO 8      SDA (I2C) - Sensor und Display
   GPIO 10     SCL (I2C) - Sensor und Display
 
   Bauteile am I2C-Bus und ihre Adressen
-  BMP280   0x76   Luftdruck und Temperatur
+  BMP280   0x77   Luftdruck und Temperatur
   AHT20    0x38   Luftfeuchte und Temperatur
   Display  0x3C   OLED, 64 x 48 Pixel
 
   Benoetigte Bibliotheken (Bibliotheksverwalter der Arduino IDE):
-  U8g2, Adafruit AHTX0, Adafruit BMP280 Library
+  U8g2, Adafruit AHTX0, Adafruit BMP280 Library, Adafruit NeoPixel
   WiFi und WebServer gehoeren zum ESP32-Boardpaket und muessen nicht
   installiert werden.
 
@@ -28,19 +29,14 @@
   messen()          Eingabe      - Werte vom Sensor holen
   zeigeAufDisplay() Ausgabe 1    - Werte auf das Display
   sendeSeite()      Ausgabe 2    - Werte als Webseite an den Browser
-
-  Vorgegeben ist nur die Temperatur. Luftfeuchte und Luftdruck ergaenzt
-  du selbst - an den drei Stellen, die mit AUFGABE markiert sind.
-
-  Fuer die Zusatzaufgabe (Warnung per Blinken): Die RGB-LED sitzt an
-  GPIO 7 und wird mit der Bibliothek Adafruit NeoPixel angesteuert -
-  wie im Sketch inikBoxBlinkTaster aus Uebungszettel 05.
+  aktualisiereWarnung() Ausgabe 3 - Warnung per LED bei kritischer Luftfeuchte
 */
 
 #include <Wire.h>
 #include <U8g2lib.h>
 #include <Adafruit_AHTX0.h>
 #include <Adafruit_BMP280.h>
+#include <Adafruit_NeoPixel.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include "zugangsdaten.h"
@@ -50,6 +46,9 @@ Adafruit_AHTX0  aht;
 Adafruit_BMP280 bmp;
 WebServer server(80);        // 80 ist der uebliche Port fuer Webseiten
 
+const int PIN_LED = 7;       // RGB-LED an GPIO 7
+Adafruit_NeoPixel led(1, PIN_LED, NEO_GRB + NEO_KHZ800);
+
 float temperatur = 0;        // Grad Celsius
 float feuchte    = 0;        // Prozent relative Luftfeuchte
 float druck      = 0;        // Hektopascal
@@ -57,11 +56,18 @@ float druck      = 0;        // Hektopascal
 unsigned long letzteMessung = 0;
 const unsigned long MESS_ABSTAND = 2000;   // alle 2 Sekunden messen
 
+unsigned long letztesBlinken = 0;
+const unsigned long BLINK_INTERVALL = 500; // alle 500 ms umschalten
+bool warnLedAn = false;
+
+bool istLuftfeuchteKritisch() {
+  return !isnan(feuchte) && (feuchte < 30.0 || feuchte > 60.0);
+}
+
 // ---------- Eingabe ----------
 void messen() {
   temperatur = bmp.readTemperature();
 
-  // AUFGABE (Stelle 1 von 3): Luftfeuchte und Luftdruck messen
   sensors_event_t f, t;
   aht.getEvent(&f, &t);
   feuchte = f.relative_humidity;
@@ -77,8 +83,6 @@ void zeigeAufDisplay() {
   display.print(temperatur, 1);
   display.print(" C");
 
-  // AUFGABE (Stelle 2 von 3): Luftfeuchte in Zeile 2 (y = 21) und Luftdruck in Zeile 3
-  // (y = 32) anzeigen - nach demselben Muster wie die Temperatur.
   display.setCursor(0, 21);
   display.print(feuchte, 1);
   display.print(" %");
@@ -107,11 +111,42 @@ void sendeSeite() {
   seite += "<title>IniK-Box</title></head><body>";
   seite += "<h1>Meine IniK-Box</h1>";
   seite += "<p>Temperatur: " + String(temperatur, 1) + " &deg;C</p>";
-  // AUFGABE (Stelle 3 von 3): je eine Zeile fuer Luftfeuchte und Luftdruck ergaenzen
   seite += "<p>Luftfeuchtigkeit: " + String(feuchte, 1) + " %</p>";
   seite += "<p>Luftdruck: " + String(druck, 1) + " hPa</p>";
+
+  if (istLuftfeuchteKritisch()) {
+    if (feuchte < 30.0) {
+      seite += "<p style='color:red;font-weight:bold;'>Warnung: Luftfeuchtigkeit zu niedrig (&lt; 30 %)!</p>";
+    } else {
+      seite += "<p style='color:red;font-weight:bold;'>Warnung: Luftfeuchtigkeit zu hoch (&gt; 60 %)!</p>";
+    }
+  }
+
   seite += "</body></html>";
   server.send(200, "text/html", seite);
+}
+
+// ---------- Ausgabe 3: Warn-LED ----------
+void aktualisiereWarnung() {
+  if (!istLuftfeuchteKritisch()) {
+    warnLedAn = false;
+    led.clear();
+    led.show();
+    return;
+  }
+
+  unsigned long jetzt = millis();
+  if (jetzt - letztesBlinken >= BLINK_INTERVALL) {
+    letztesBlinken = jetzt;
+    warnLedAn = !warnLedAn;
+
+    if (warnLedAn) {
+      led.setPixelColor(0, led.Color(255, 0, 0)); // Rot blinken
+    } else {
+      led.clear();
+    }
+    led.show();
+  }
 }
 
 void setup() {
@@ -124,6 +159,11 @@ void setup() {
   display.setCursor(0, 20);
   display.print("Verbinde");
   display.sendBuffer();
+
+  led.begin();
+  led.setBrightness(40);   // volle Helligkeit blendet
+  led.clear();
+  led.show();
 
   if (!aht.begin())     Serial.println("AHT20 meldet sich nicht (0x38)");
   if (!bmp.begin(0x77)) Serial.println("BMP280 meldet sich nicht (0x77)");
@@ -158,6 +198,7 @@ void setup() {
 
   messen();
   zeigeAufDisplay();
+  aktualisiereWarnung();
 }
 
 void loop() {
@@ -168,4 +209,6 @@ void loop() {
     messen();
     zeigeAufDisplay();
   }
+
+  aktualisiereWarnung();
 }
