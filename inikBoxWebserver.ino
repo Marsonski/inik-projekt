@@ -1,7 +1,7 @@
 /*
   IniK-Box - Messwerte auf dem Display, auf einer eigenen Webseite,
-  3-Seiten-Menue per Taster und Warnung per RGB-LED
-  Informatik im Kontext, WiSe 26/27
+  3-Seiten-Menue per Taster und Webseite sowie Warnung per RGB-LED
+  Informatik im Kontext, WiSe 26/27 - Uebungszettel 07, Aufgabe 1d & 2a
 
   Hardware: Carenuity C3 Mini auf der Platine IniK-Box v1.3
   In der Arduino IDE als Board "LOLIN C3 MINI" auswaehlen.
@@ -32,7 +32,9 @@
   messen()              Eingabe      - Werte vom Sensor holen
   zeigeAufDisplay()     Ausgabe 1a   - Alle Werte auf das Display
   zeigeWert(int i)      Ausgabe 1b   - Ausgewaehlte Seite (0..2) auf das Display
-  sendeSeite()          Ausgabe 2    - Werte als Webseite an den Browser
+  sendeSeite()          Ausgabe 2    - Werte und Links als Webseite an den Browser
+  handleWeiter()        Steuerung    - Route /weiter schaltet um eine Seite weiter
+  handleStart()         Steuerung    - Route /start springt auf Seite 0 zurueck
   aktualisiereWarnung() Ausgabe 3    - Warnung per LED bei kritischer Luftfeuchte
 */
 
@@ -144,7 +146,7 @@ void zeigeWert(int i) {
   display.sendBuffer();
 }
 
-// ---------- Ausgabe 2: Webseite ----------
+// ---------- Ausgabe 2: Webseite & Umschalt-Routen ----------
 // Wird jedes Mal aufgerufen, wenn ein Browser die Adresse der Box oeffnet.
 void sendeSeite() {
   String seite = "<!DOCTYPE html><html><head>";
@@ -165,8 +167,25 @@ void sendeSeite() {
     }
   }
 
+  seite += "<p><a href='/weiter'>Weiter</a> | <a href='/start'>Start</a></p>";
   seite += "</body></html>";
   server.send(200, "text/html", seite);
+}
+
+void handleWeiter() {
+  menuIndex = (menuIndex + 1) % 3;
+  zeigeWert(menuIndex);
+  letzterIndex = menuIndex;
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "Weiter");
+}
+
+void handleStart() {
+  menuIndex = 0;
+  zeigeWert(menuIndex);
+  letzterIndex = menuIndex;
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "Start");
 }
 
 // ---------- Ausgabe 3: Warn-LED ----------
@@ -239,7 +258,9 @@ void setup() {
   }
 
   // ---------- Webserver starten ----------
-  server.on("/", sendeSeite);   // Adresse "/" -> Funktion sendeSeite
+  server.on("/", sendeSeite);       // Adresse "/" -> Funktion sendeSeite
+  server.on("/weiter", handleWeiter); // Adresse "/weiter" -> eine Seite weiter
+  server.on("/start", handleStart);   // Adresse "/start" -> zurueck auf Seite 0
   server.begin();
 
   messen();
