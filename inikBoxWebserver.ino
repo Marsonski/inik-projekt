@@ -1,5 +1,6 @@
 /*
-  IniK-Box - Messwerte auf dem Display und auf einer eigenen Webseite
+  IniK-Box - Messwerte auf dem Display, auf einer eigenen Webseite,
+  3-Seiten-Menue per Taster und Warnung per RGB-LED
   Informatik im Kontext, WiSe 26/27
 
   Hardware: Carenuity C3 Mini auf der Platine IniK-Box v1.3
@@ -7,6 +8,8 @@
 
   Pin         Funktion
   ----------  ------------------------------------------
+  GPIO 4      roter Taster     - zurueck zur ersten Seite (Index 0)
+  GPIO 5      schwarzer Taster - weiter ((menuIndex + 1) % 3)
   GPIO 7      RGB-LED (WS2812B) - Warnung bei Luftfeuchte < 30% oder > 60%
   GPIO 8      SDA (I2C) - Sensor und Display
   GPIO 10     SCL (I2C) - Sensor und Display
@@ -26,10 +29,11 @@
   traegst du zugangsdaten.h in die Datei .gitignore deines Repositorys ein.
 
   Aufbau nach dem EVA-Prinzip:
-  messen()          Eingabe      - Werte vom Sensor holen
-  zeigeAufDisplay() Ausgabe 1    - Werte auf das Display
-  sendeSeite()      Ausgabe 2    - Werte als Webseite an den Browser
-  aktualisiereWarnung() Ausgabe 3 - Warnung per LED bei kritischer Luftfeuchte
+  messen()              Eingabe      - Werte vom Sensor holen
+  zeigeAufDisplay()     Ausgabe 1a   - Alle Werte auf das Display
+  zeigeWert(int i)      Ausgabe 1b   - Ausgewaehlte Seite (0..2) auf das Display
+  sendeSeite()          Ausgabe 2    - Werte als Webseite an den Browser
+  aktualisiereWarnung() Ausgabe 3    - Warnung per LED bei kritischer Luftfeuchte
 */
 
 #include <Wire.h>
@@ -48,6 +52,12 @@ WebServer server(80);        // 80 ist der uebliche Port fuer Webseiten
 
 const int PIN_LED = 7;       // RGB-LED an GPIO 7
 Adafruit_NeoPixel led(1, PIN_LED, NEO_GRB + NEO_KHZ800);
+
+const int TASTER_ROT     = 4;   // zurueck zur ersten Seite
+const int TASTER_SCHWARZ = 5;   // weiter
+
+int menuIndex    = 0;
+int letzterIndex = -1;
 
 float temperatur = 0;        // Grad Celsius
 float feuchte    = 0;        // Prozent relative Luftfeuchte
@@ -75,7 +85,7 @@ void messen() {
   druck = bmp.readPressure() / 100.0;
 }
 
-// ---------- Ausgabe 1: Display ----------
+// ---------- Ausgabe 1a: Display (alle Werte) ----------
 void zeigeAufDisplay() {
   display.clearBuffer();
   display.setFont(u8g2_font_6x10_tf);
@@ -90,6 +100,39 @@ void zeigeAufDisplay() {
   display.setCursor(0, 32);
   display.print(druck, 1);
   display.print(" hPa");
+
+  display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
+  display.setCursor(0, 46);
+  if (WiFi.status() == WL_CONNECTED) {
+    display.print(WiFi.localIP());
+  } else {
+    display.print("kein WLAN");
+  }
+  display.sendBuffer();
+}
+
+// ---------- Ausgabe 1b: Display (3 Seiten per Menue) ----------
+void zeigeWert(int i) {
+  display.clearBuffer();
+  display.setFont(u8g2_font_6x10_tf);
+  display.setCursor(0, 12);
+
+  if (i == 0) {
+    display.println("Temperatur");
+    display.setCursor(0, 28);
+    display.print(temperatur, 1);
+    display.print(" C");
+  } else if (i == 1) {
+    display.println("Feuchte");
+    display.setCursor(0, 28);
+    display.print(feuchte, 1);
+    display.print(" %");
+  } else {
+    display.println("Luftdruck");
+    display.setCursor(0, 28);
+    display.print(druck, 1);
+    display.print(" hPa");
+  }
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
   display.setCursor(0, 46);
@@ -153,6 +196,9 @@ void setup() {
   Serial.begin(115200);
   Wire.begin(8, 10);
 
+  pinMode(TASTER_ROT, INPUT_PULLUP);
+  pinMode(TASTER_SCHWARZ, INPUT_PULLUP);
+
   display.begin();
   display.clearBuffer();
   display.setFont(u8g2_font_6x10_tf);
@@ -197,17 +243,31 @@ void setup() {
   server.begin();
 
   messen();
-  zeigeAufDisplay();
+  zeigeWert(menuIndex);
+  letzterIndex = menuIndex;
   aktualisiereWarnung();
 }
 
 void loop() {
   server.handleClient();        // Hat ein Browser angefragt? Dann antworten.
 
+  if (digitalRead(TASTER_SCHWARZ) == LOW) {
+    menuIndex = (menuIndex + 1) % 3;
+    delay(200);
+  }
+  if (digitalRead(TASTER_ROT) == LOW) {
+    menuIndex = 0;
+    delay(200);
+  }
+  if (menuIndex != letzterIndex) {
+    zeigeWert(menuIndex);
+    letzterIndex = menuIndex;
+  }
+
   if (millis() - letzteMessung >= MESS_ABSTAND) {
     letzteMessung = millis();
     messen();
-    zeigeAufDisplay();
+    zeigeWert(menuIndex);
   }
 
   aktualisiereWarnung();
