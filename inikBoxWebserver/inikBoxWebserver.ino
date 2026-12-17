@@ -1,7 +1,7 @@
 /*
   IniK-Box - Messwerte auf dem Display, auf einer eigenen Webseite,
-  3-Seiten-Menue per Taster und Webseite sowie Warnung per RGB-LED
-  Informatik im Kontext, WiSe 26/27 - Uebungszettel 07, Aufgabe 1d & 2a
+  4-Seiten-Menue (inkl. Nachricht) per Taster und Webseite sowie Warnung per RGB-LED
+  Informatik im Kontext, WiSe 26/27 - Uebungszettel 08, Aufgabe 2
 
   Hardware: Carenuity C3 Mini auf der Platine IniK-Box v1.3
   In der Arduino IDE als Board "LOLIN C3 MINI" auswaehlen.
@@ -9,7 +9,7 @@
   Pin         Funktion
   ----------  ------------------------------------------
   GPIO 4      roter Taster     - zurueck zur ersten Seite (Index 0)
-  GPIO 5      schwarzer Taster - weiter ((menuIndex + 1) % 3)
+  GPIO 5      schwarzer Taster - weiter ((menuIndex + 1) % 4)
   GPIO 7      RGB-LED (WS2812B) - Warnung bei Luftfeuchte < 30% oder > 60%
   GPIO 8      SDA (I2C) - Sensor und Display
   GPIO 10     SCL (I2C) - Sensor und Display
@@ -31,8 +31,9 @@
   Aufbau nach dem EVA-Prinzip:
   messen()              Eingabe      - Werte vom Sensor holen
   zeigeAufDisplay()     Ausgabe 1a   - Alle Werte auf das Display
-  zeigeWert(int i)      Ausgabe 1b   - Ausgewaehlte Seite (0..2) auf das Display
-  sendeSeite()          Ausgabe 2    - Werte und Links als Webseite an den Browser
+  zeigeWert(int i)      Ausgabe 1b   - Ausgewaehlte Seite (0..3) auf das Display
+  sendeSeite()          Ausgabe 2    - Werte, Formular, Nachricht und Links an den Browser
+  nimmNachricht()       Steuerung    - Route /nachricht nimmt Text an und springt auf Seite 3
   handleWeiter()        Steuerung    - Route /weiter schaltet um eine Seite weiter
   handleStart()         Steuerung    - Route /start springt auf Seite 0 zurueck
   aktualisiereWarnung() Ausgabe 3    - Warnung per LED bei kritischer Luftfeuchte
@@ -58,8 +59,11 @@ Adafruit_NeoPixel led(1, PIN_LED, NEO_GRB + NEO_KHZ800);
 const int TASTER_ROT     = 4;   // zurueck zur ersten Seite
 const int TASTER_SCHWARZ = 5;   // weiter
 
+const int ANZAHL_SEITEN = 4;    // 0: Temp, 1: Feuchte, 2: Druck, 3: Nachricht
 int menuIndex    = 0;
 int letzterIndex = -1;
+
+String nachricht = "";
 
 float temperatur = 0;        // Grad Celsius
 float feuchte    = 0;        // Prozent relative Luftfeuchte
@@ -74,6 +78,26 @@ bool warnLedAn = false;
 
 bool istLuftfeuchteKritisch() {
   return !isnan(feuchte) && (feuchte < 30.0 || feuchte > 60.0);
+}
+
+void zeichneNachrichtAufDisplay() {
+  display.setFont(u8g2_font_6x10_tf);
+  display.setCursor(0, 10);
+  display.print("Nachricht:");
+
+  const int maxZeichenProZeile = 10;
+  int yPos = 21;
+  int startPos = 0;
+  int len = nachricht.length();
+
+  while (startPos < len && yPos <= 37) {
+    int chunkLen = min(maxZeichenProZeile, len - startPos);
+    String zeile = nachricht.substring(startPos, startPos + chunkLen);
+    display.setCursor(0, yPos);
+    display.print(zeile);
+    startPos += chunkLen;
+    yPos += 10;
+  }
 }
 
 // ---------- Eingabe ----------
@@ -113,7 +137,7 @@ void zeigeAufDisplay() {
   display.sendBuffer();
 }
 
-// ---------- Ausgabe 1b: Display (3 Seiten per Menue) ----------
+// ---------- Ausgabe 1b: Display (4 Seiten per Menue) ----------
 void zeigeWert(int i) {
   display.clearBuffer();
   display.setFont(u8g2_font_6x10_tf);
@@ -129,11 +153,13 @@ void zeigeWert(int i) {
     display.setCursor(0, 28);
     display.print(feuchte, 1);
     display.print(" %");
-  } else {
+  } else if (i == 2) {
     display.println("Luftdruck");
     display.setCursor(0, 28);
     display.print(druck, 1);
     display.print(" hPa");
+  } else {
+    zeichneNachrichtAufDisplay();
   }
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
@@ -152,12 +178,12 @@ void sendeSeite() {
   String seite = "<!DOCTYPE html><html><head>";
   seite += "<meta charset='utf-8'>";
   seite += "<meta name='viewport' content='width=device-width'>";
-  seite += "<meta http-equiv='refresh' content='10'>";   // alle 10 s neu laden
   seite += "<title>IniK-Box</title></head><body>";
   seite += "<h1>Meine IniK-Box</h1>";
   seite += "<p>Temperatur: " + String(temperatur, 1) + " &deg;C</p>";
   seite += "<p>Luftfeuchtigkeit: " + String(feuchte, 1) + " %</p>";
   seite += "<p>Luftdruck: " + String(druck, 1) + " hPa</p>";
+  seite += "<p>Nachricht: " + nachricht + "</p>";
 
   if (istLuftfeuchteKritisch()) {
     if (feuchte < 30.0) {
@@ -167,13 +193,23 @@ void sendeSeite() {
     }
   }
 
+  seite += "<form action='/nachricht' method='post'> <input name='text' maxlength='40'> <button>Senden </button></form>";
   seite += "<p><a href='/weiter'>Weiter</a> | <a href='/start'>Start</a></p>";
   seite += "</body></html>";
   server.send(200, "text/html", seite);
 }
 
+void nimmNachricht() {
+  nachricht = server.arg("text");
+  menuIndex = 3;
+  zeigeWert(menuIndex);
+  letzterIndex = menuIndex;
+  server.sendHeader("Location", "/");
+  server.send(303);
+}
+
 void handleWeiter() {
-  menuIndex = (menuIndex + 1) % 3;
+  menuIndex = (menuIndex + 1) % ANZAHL_SEITEN;
   zeigeWert(menuIndex);
   letzterIndex = menuIndex;
   server.sendHeader("Location", "/");
@@ -219,6 +255,7 @@ void setup() {
   pinMode(TASTER_SCHWARZ, INPUT_PULLUP);
 
   display.begin();
+  display.enableUTF8Print();
   display.clearBuffer();
   display.setFont(u8g2_font_6x10_tf);
   display.setCursor(0, 20);
@@ -258,9 +295,10 @@ void setup() {
   }
 
   // ---------- Webserver starten ----------
-  server.on("/", sendeSeite);       // Adresse "/" -> Funktion sendeSeite
-  server.on("/weiter", handleWeiter); // Adresse "/weiter" -> eine Seite weiter
-  server.on("/start", handleStart);   // Adresse "/start" -> zurueck auf Seite 0
+  server.on("/", sendeSeite);               // Adresse "/" -> Funktion sendeSeite
+  server.on("/nachricht", HTTP_POST, nimmNachricht); // Formular absenden
+  server.on("/weiter", handleWeiter);         // Adresse "/weiter" -> eine Seite weiter
+  server.on("/start", handleStart);           // Adresse "/start" -> zurueck auf Seite 0
   server.begin();
 
   messen();
@@ -273,7 +311,7 @@ void loop() {
   server.handleClient();        // Hat ein Browser angefragt? Dann antworten.
 
   if (digitalRead(TASTER_SCHWARZ) == LOW) {
-    menuIndex = (menuIndex + 1) % 3;
+    menuIndex = (menuIndex + 1) % ANZAHL_SEITEN;
     delay(200);
   }
   if (digitalRead(TASTER_ROT) == LOW) {
