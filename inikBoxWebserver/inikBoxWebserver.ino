@@ -1,7 +1,8 @@
 /*
   IniK-Box - Messwerte auf dem Display, auf einer eigenen Webseite,
-  4-Seiten-Menue (inkl. Nachricht) per Taster und Webseite sowie Warnung per RGB-LED
-  Informatik im Kontext, WiSe 26/27 - Uebungszettel 08, Aufgabe 2
+  4-Seiten-Menue (inkl. Nachricht) per Taster und Webseite, Warnung per RGB-LED,
+  Seite /ueber sowie optionaler Access-Point-Modus (192.168.4.1)
+  Informatik im Kontext, WiSe 26/27 - Uebungszettel 08, Aufgabe 4
 
   Hardware: Carenuity C3 Mini auf der Platine IniK-Box v1.3
   In der Arduino IDE als Board "LOLIN C3 MINI" auswaehlen.
@@ -32,7 +33,8 @@
   messen()              Eingabe      - Werte vom Sensor holen
   zeigeAufDisplay()     Ausgabe 1a   - Alle Werte auf das Display
   zeigeWert(int i)      Ausgabe 1b   - Ausgewaehlte Seite (0..3) auf das Display
-  sendeSeite()          Ausgabe 2    - Werte, Formular, Nachricht und Links an den Browser
+  sendeSeite()          Ausgabe 2a   - Werte, Formular, Nachricht und Links an den Browser
+  sendeUeber()          Ausgabe 2b   - Steckbrief und Ziele unter /ueber
   nimmNachricht()       Steuerung    - Route /nachricht nimmt Text an und springt auf Seite 3
   handleWeiter()        Steuerung    - Route /weiter schaltet um eine Seite weiter
   handleStart()         Steuerung    - Route /start springt auf Seite 0 zurueck
@@ -47,6 +49,11 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include "zugangsdaten.h"
+
+// Auf true setzen, wenn die Box ohne fremdes WLAN ihr eigenes WLAN (192.168.4.1) oeffnen soll:
+const bool EIGENES_WLAN_AP = false;
+const char* AP_SSID = "IniK-Box-Vorname";
+const char* AP_PASS = "mindestens8";
 
 U8G2_SSD1306_64X48_ER_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
 Adafruit_AHTX0  aht;
@@ -78,6 +85,16 @@ bool warnLedAn = false;
 
 bool istLuftfeuchteKritisch() {
   return !isnan(feuchte) && (feuchte < 30.0 || feuchte > 60.0);
+}
+
+String aktuelleAdresseText() {
+  if (EIGENES_WLAN_AP) {
+    return WiFi.softAPIP().toString();
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    return WiFi.localIP().toString();
+  }
+  return "kein WLAN";
 }
 
 void zeichneNachrichtAufDisplay() {
@@ -129,11 +146,7 @@ void zeigeAufDisplay() {
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
   display.setCursor(0, 46);
-  if (WiFi.status() == WL_CONNECTED) {
-    display.print(WiFi.localIP());
-  } else {
-    display.print("kein WLAN");
-  }
+  display.print(aktuelleAdresseText());
   display.sendBuffer();
 }
 
@@ -164,15 +177,11 @@ void zeigeWert(int i) {
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
   display.setCursor(0, 46);
-  if (WiFi.status() == WL_CONNECTED) {
-    display.print(WiFi.localIP());
-  } else {
-    display.print("kein WLAN");
-  }
+  display.print(aktuelleAdresseText());
   display.sendBuffer();
 }
 
-// ---------- Ausgabe 2: Webseite & Umschalt-Routen ----------
+// ---------- Ausgabe 2a: Webseite & Umschalt-Routen ----------
 // Wird jedes Mal aufgerufen, wenn ein Browser die Adresse der Box oeffnet.
 void sendeSeite() {
   String seite = "<!DOCTYPE html><html><head>";
@@ -194,8 +203,36 @@ void sendeSeite() {
   }
 
   seite += "<form action='/nachricht' method='post'> <input name='text' maxlength='40'> <button>Senden </button></form>";
-  seite += "<p><a href='/weiter'>Weiter</a> | <a href='/start'>Start</a></p>";
+  seite += "<p><a href='/weiter'>Weiter</a> | <a href='/start'>Start</a> | <a href='/ueber'>Über diese Box</a></p>";
   seite += "</body></html>";
+  server.send(200, "text/html", seite);
+}
+
+// ---------- Ausgabe 2b: Zweite Seite /ueber ----------
+void sendeUeber() {
+  String seite = R"(<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Über diese Box</title>
+</head>
+<body>
+  <h1>Über diese Box</h1>
+  <h2>Steckbrief</h2>
+  <p>In meinem Zimmer merkt man oft zu spät, wenn die Luft verbraucht ist oder die Luftfeuchte zu hoch steigt. Davon profitieren ich selbst sowie Mitbewohner*innen oder Gäste im selben Raum. Die erweiterte Box zeigt Messwerte und Kurznachrichten an, warnt visuell und stellt Informationen direkt über ihr eigenes Netz bereit. Anders als eine einfache Wetterstation aus dem Kaufhaus lässt sie sich selbst programmieren, über den Browser steuern und gezielt erweitern.</p>
+  <h2>Ziele (Stand: 17.12.2026)</h2>
+  <ul>
+    <li>Temperatur, Luftfeuchte und Luftdruck anzeigen sowie bei kritischer Luftfeuchte warnen - mit vorhandener Hardware (C3-Mini, AHT20/BMP280, Display, RGB-LED)</li>
+    <li>Kurze Nachrichten per Webseite an das Display senden - mit vorhandener Hardware (C3-Mini, WLAN/Webserver, Display)</li>
+    <li>Lokale Über-Seite (/ueber) im eigenen WLAN der Box bereitstellen - mit vorhandener Hardware (C3-Mini im AP-Modus)</li>
+    <li>Akustisches Signal bei Grenzwertüberschreitung ausgeben - zusätzliches Bauteil: Buzzer</li>
+    <li>Raumluftqualität (z. B. CO2/VOC) zusätzlich erfassen - zusätzliches Bauteil: Luftgütesensor</li>
+  </ul>
+  <p><a href="/">Zurück zu den Messwerten</a></p>
+</body>
+</html>)";
+
   server.send(200, "text/html", seite);
 }
 
@@ -270,32 +307,42 @@ void setup() {
   if (!aht.begin())     Serial.println("AHT20 meldet sich nicht (0x38)");
   if (!bmp.begin(0x77)) Serial.println("BMP280 meldet sich nicht (0x77)");
 
-  // ---------- ins WLAN ----------
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WLAN_NAME, WLAN_PASSWORT);
-  // Verbindet sich deine Box nicht, entferne die beiden // vor der
-  // naechsten Zeile. Sie senkt die Sendeleistung; bei manchen C3-Mini-
-  // Platinen klappt die Verbindung erst dann.
-  // WiFi.setTxPower(WIFI_POWER_8_5dBm);
-
-  Serial.print("Verbinde mit ");
-  Serial.println(WLAN_NAME);
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
+  // ---------- WLAN / Access Point ----------
+  if (EIGENES_WLAN_AP) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    Serial.print("Eigenes WLAN aktiv: ");
+    Serial.println(AP_SSID);
     Serial.print("Adresse: http://");
-    Serial.println(WiFi.localIP());
+    Serial.println(WiFi.softAPIP());
   } else {
-    Serial.println("Keine Verbindung - WLAN-Name und Passwort in zugangsdaten.h pruefen");
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WLAN_NAME, WLAN_PASSWORT);
+    // Verbindet sich deine Box nicht, entferne die beiden // vor der
+    // naechsten Zeile. Sie senkt die Sendeleistung; bei manchen C3-Mini-
+    // Platinen klappt die Verbindung erst dann.
+    // WiFi.setTxPower(WIFI_POWER_8_5dBm);
+
+    Serial.print("Verbinde mit ");
+    Serial.println(WLAN_NAME);
+    unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+      delay(500);
+      Serial.print(".");
+    }
+    Serial.println();
+
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.print("Adresse: http://");
+      Serial.println(WiFi.localIP());
+    } else {
+      Serial.println("Keine Verbindung - WLAN-Name und Passwort in zugangsdaten.h pruefen");
+    }
   }
 
   // ---------- Webserver starten ----------
   server.on("/", sendeSeite);               // Adresse "/" -> Funktion sendeSeite
+  server.on("/ueber", sendeUeber);           // Adresse "/ueber" -> Funktion sendeUeber
   server.on("/nachricht", HTTP_POST, nimmNachricht); // Formular absenden
   server.on("/weiter", handleWeiter);         // Adresse "/weiter" -> eine Seite weiter
   server.on("/start", handleStart);           // Adresse "/start" -> zurueck auf Seite 0
